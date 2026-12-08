@@ -68,6 +68,21 @@ const (
 	// (envoy.extensions.clusters.dns.v3.DnsCluster). Note the singular "cluster": this is the
 	// factory name set in Envoy's ConfigurableClusterFactoryBase ctor, not the plural extension key.
 	dnsClusterTypeName = "envoy.cluster.dns"
+	// edsInitialFetchTimeout bounds how long a warming EDS cluster waits for its initial
+	// ClusterLoadAssignment before it is initialized from Envoy's EDS resources cache.
+	//
+	// Envoy's default is 15s, which is far too long for a cluster that is being *re-created* - for
+	// example when a BackendTLSPolicy is attached to a Service that already has a cluster. The
+	// re-created cluster opens a fresh EDS subscription, but its assignment is unchanged, so a delta
+	// xDS server has nothing to send and never responds. Envoy then blocks in warming for the full
+	// timeout, and per Envoy's cluster warming contract the *previous* version of the cluster - which
+	// may still be cleartext - keeps serving traffic for that entire window.
+	//
+	// Timing out is not a failure here. On expiry Envoy initializes the cluster from the cached
+	// assignment it already holds (cluster.<name>.assignment_use_cached), so the outcome is identical
+	// to what happens today, only reached sooner. Note that 0 means "never time out", which disables
+	// that recovery entirely and leaves the cluster warming forever; it must not be used.
+	edsInitialFetchTimeout = 1 * time.Second
 )
 
 type xdsClusterArgs struct {
@@ -591,6 +606,7 @@ func buildXdsCluster(args *xdsClusterArgs) (*buildClusterResult, error) {
 				ConfigSourceSpecifier: &corev3.ConfigSource_Ads{
 					Ads: &corev3.AggregatedConfigSource{},
 				},
+				InitialFetchTimeout: durationpb.New(edsInitialFetchTimeout),
 			},
 		}
 	default:
